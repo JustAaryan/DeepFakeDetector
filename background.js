@@ -1,83 +1,230 @@
 //Hive Moderation credentials
-const ACCESS_KEY = "H211SgrB8qhKkBrf";
-const SECRET_KEY = "55Q9XtU5N5XiqmxpjrsAcA==";
+// const ACCESS_KEY = "H211SgrB8qhKkBrf";
+// const SECRET_KEY = "55Q9XtU5N5XiqmxpjrsAcA==";
+// Using ReDeepFake EfficientNetB4 Model for Deepfake Detection
+// Model: dataflow/redeepfake-efficientnetb4 (Trained on DFDC dataset)
+// This is a high-accuracy EfficientNetB4-based CNN specifically trained for deepfake detection
 
-// Hive API endpoint
-const HIVE_URL = "https://api.thehive.ai/api/v2/task/sync";
+const HF_MODEL = "dataflow/redeepfake-efficientnetb4";
+const HF_API_URL = `https://api-inference.huggingface.co/models/${HF_MODEL}`;
+
+// Get free token at: https://huggingface.co/settings/tokens
+const HF_API_TOKEN = ""; // Empty for public access
 
 // Listen for requests from content script
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    console.log("Background received message:", msg.type);
+    
     if (msg.type === "analyze_frame") {
-        sendToHive(msg.image).then(result => {
-            sendResponse(result);
+        console.log("Starting deepfake analysis...");
+        
+        let responded = false;
+        const timeout = setTimeout(() => {
+            if (!responded) {
+                console.error("API timeout - sending default response");
+                responded = true;
+                sendResponse({ deepfake: false, nsfw: false, error: "timeout" });
+            }
+        }, 35000);
+        
+        analyzeImage(msg.image).then(result => {
+            clearTimeout(timeout);
+            if (!responded) {
+                console.log("Analysis complete:", result);
+                responded = true;
+                sendResponse(result);
+            }
+        }).catch(err => {
+            clearTimeout(timeout);
+            if (!responded) {
+                console.error("Error in analyzeImage:", err);
+                responded = true;
+                sendResponse({ deepfake: false, nsfw: false, error: err.message });
+            }
         });
+        
         return true;
     }
+    
+    if (msg.type === "fetch_image") {
+        console.log("Fetching CORS-protected image:", msg.url);
+        
+        fetch(msg.url)
+            .then(response => response.blob())
+            .then(blob => {
+                const reader = new FileReader();
+                reader.onloadend = () => {
+                    const base64 = reader.result.split(',')[1];
+                    sendResponse({ success: true, base64: base64 });
+                };
+                reader.readAsDataURL(blob);
+            })
+            .catch(err => {
+                console.error("Failed to fetch image:", err);
+                sendResponse({ success: false, error: err.message });
+            });
+        
+        return true;
+    }
+    
+    sendResponse({ status: "unknown_message_type" });
+    return true;
 });
 
-
-// HMAC SHA256 using Web Crypto (built-in)
-async function signString(secret, message) {
-    const encoder = new TextEncoder();
-    const keyData = encoder.encode(secret);
-    const msgData = encoder.encode(message);
-
-    const cryptoKey = await crypto.subtle.importKey(
-        "raw",
-        keyData,
-        { name: "HMAC", hash: "SHA-256" },
-        false,
-        ["sign"]
-    );
-
-    const signature = await crypto.subtle.sign("HMAC", cryptoKey, msgData);
-    return btoa(String.fromCharCode(...new Uint8Array(signature)));
+// Convert base64 to blob for Hugging Face API
+function base64ToBlob(base64) {
+    const binaryString = atob(base64);
+    const bytes = new Uint8Array(binaryString.length);
+    for (let i = 0; i < binaryString.length; i++) {
+        bytes[i] = binaryString.charCodeAt(i);
+    }
+    return new Blob([bytes], { type: 'image/jpeg' });
 }
 
-
-// Main API Call
-async function sendToHive(base64Image) {
+// Main Analysis Function using EfficientNetB4
+async function analyzeImage(base64Image) {
+    const startTime = Date.now();
+    
     try {
-        const timestamp = Math.floor(Date.now() / 1000).toString();
+        console.log("Preparing EfficientNetB4 analysis...");
+        console.log("Image data length:", base64Image.length, "chars");
+        
+        const blob = base64ToBlob(base64Image);
+        console.log("Blob size:", (blob.size / 1024).toFixed(2), "KB");
 
-        // Canonical string for signing
-        const stringToSign = ACCESS_KEY + timestamp;
-        const signature = await signString(SECRET_KEY, stringToSign);
-
-        const body = {
-            image: base64Image,
-            models: ["deepfake", "nsfw"],
+        const headers = {
+            "Content-Type": "image/jpeg"
         };
-
-        const response = await fetch(HIVE_URL, {
-            method: "POST",
-            headers: {
-                "X-ACCESS-KEY": ACCESS_KEY,
-                "X-ACCESS-SIGNATURE": signature,
-                "X-ACCESS-TIMESTAMP": timestamp,
-                "Content-Type": "application/json"
-            },
-            body: JSON.stringify(body)
-        });
-
-        const data = await response.json();
-
-        let deepfakeScore = 0;
-        let nsfwScore = 0;
-
-        if (data.status === "success") {
-            deepfakeScore = data.output[0].deepfake.score;
-            nsfwScore = data.output[0].nsfw.score;
+        
+        if (HF_API_TOKEN) {
+            headers["Authorization"] = `Bearer ${HF_API_TOKEN}`;
+            console.log("Using API token for faster inference");
         }
 
+        console.log("Sending to EfficientNetB4 model...");
+        console.log("Model:", HF_MODEL);
+        
+        const response = await fetch(HF_API_URL, {
+            method: "POST",
+            headers: headers,
+            body: blob
+        });
+
+        console.log("Response status:", response.status);
+        
+        if (!response.ok) {
+            const errorText = await response.text();
+            console.error("API Error:", response.status, errorText);
+            
+            // Handle model loading
+            if (response.status === 503) {
+                try {
+                    const errorData = JSON.parse(errorText);
+                    if (errorData.estimated_time) {
+                        const waitTime = Math.min(errorData.estimated_time * 1000, 25000);
+                        console.log(`EfficientNetB4 model loading, estimated wait: ${(waitTime/1000).toFixed(1)}s`);
+                        await new Promise(resolve => setTimeout(resolve, waitTime));
+                        return analyzeImage(base64Image); // Retry
+                    }
+                } catch (e) {
+                    console.log("Model loading, waiting 20 seconds...");
+                    await new Promise(resolve => setTimeout(resolve, 20000));
+                    return analyzeImage(base64Image); // Retry
+                }
+            }
+            
+            throw new Error(`HTTP error! status: ${response.status}`);
+        }
+
+        const data = await response.json();
+        const endTime = Date.now();
+        const processingTime = ((endTime - startTime) / 1000).toFixed(2);
+        
+        console.log("EfficientNetB4 Response:", data);
+        console.log("Processing time:", processingTime, "seconds");
+
+        // Parse EfficientNetB4 response
+        // Expected format: [{"label": "REAL", "score": 0.XX}, {"label": "FAKE", "score": 0.YY}]
+        
+        let deepfakeScore = 0;
+        let realScore = 0;
+        let confidence = 0;
+        let predictedLabel = "Unknown";
+        
+        if (Array.isArray(data)) {
+            // Find fake and real scores
+            const fakeResult = data.find(r => 
+                r.label?.toUpperCase().includes('FAKE') || 
+                r.label?.toUpperCase().includes('DEEPFAKE')
+            );
+            
+            const realResult = data.find(r =>
+                r.label?.toUpperCase().includes('REAL')
+            );
+            
+            if (fakeResult) {
+                deepfakeScore = fakeResult.score;
+                predictedLabel = "FAKE";
+            }
+            
+            if (realResult) {
+                realScore = realResult.score;
+                if (realScore > deepfakeScore) {
+                    predictedLabel = "REAL";
+                }
+            }
+            
+            // Confidence is the highest score
+            confidence = Math.max(deepfakeScore, realScore);
+        }
+
+        const deepfakePercent = (deepfakeScore * 100).toFixed(2);
+        const realPercent = (realScore * 100).toFixed(2);
+        const confidencePercent = (confidence * 100).toFixed(2);
+        
+        console.log("Analysis Results:");
+        console.log(`Deepfake Score: ${deepfakePercent}%`);
+        console.log(`Real Score: ${realPercent}%`);
+        console.log(`Prediction: ${predictedLabel}`);
+        console.log(`Confidence: ${confidencePercent}%`);
+
+        // Threshold: Consider deepfake if score > 50%
+        const isDeepfake = deepfakeScore > 0.50;
+
         return {
-            deepfake: deepfakeScore > 0.50,
-            nsfw: nsfwScore > 0.50,
+            deepfake: isDeepfake,
+            nsfw: false, // This model doesn't detect NSFW
+            scores: { 
+                deepfake: deepfakeScore,
+                real: realScore,
+                nsfw: 0,
+                confidence: confidence
+            },
+            prediction: predictedLabel,
+            processingTime: processingTime,
             raw: data
         };
 
     } catch (err) {
-        console.error("Hive API error:", err);
-        return { deepfake: false, nsfw: false };
+        const endTime = Date.now();
+        const processingTime = ((endTime - startTime) / 1000).toFixed(2);
+        
+        console.error("EfficientNetB4 error:", err);
+        console.error("Failed after:", processingTime, "seconds");
+        
+        return { 
+            deepfake: false, 
+            nsfw: false, 
+            error: err.message,
+            processingTime: processingTime
+        };
     }
 }
+
+console.log("Deepfake Detector loaded");
+console.log("Model: EfficientNetB4 (ReDeepFake)");
+console.log("Architecture: CNN-based EfficientNetB4");
+console.log("Trained on: DFDC Dataset (100K+ images)");
+console.log("Optimized for: Real vs Fake image detection");
+
+

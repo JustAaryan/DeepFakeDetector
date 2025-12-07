@@ -1,36 +1,28 @@
 {
-    "manifest_version":3,
-    "name":"Manifest V3 AI Filter",
-    "version":"9.1.1",
-    "description":"Extension to filter deepfakes pictures and videos using AI technology.",
-    "permissions":["storage","tabs"],
-    "host_permissions":["<all_urls>"],
-    "background":
-    {
-        "service_worker":"background.js"
+    "manifest_version": 3,
+    "name": "Manifest V3 AI Filter",
+    "version": "9.1.1",
+    "description": "Extension to filter deepfakes pictures and videos using AI technology.",
+    "permissions": [
+        "storage",
+        "tabs",
+        "scripting"
+    ],
+    "host_permissions": [
+        "<all_urls>"
+    ],
+    "background": {
+        "service_worker": "background.js"
     },
-    "content_scripts":
-    [
-       { 
-            "matches":["<all_urls>"],
-            "js":["contentscript.js"],
-            "run_at":"document_idle"
-    }
+    "content_scripts": [
+        {
+            "matches": ["<all_urls>"],
+            "js": ["contentscript.js"],
+            "run_at": "document_idle"
+        }
     ],
-    "web_accessible_resources":[
-
-    ],
-    "action":{
-
-
-        "default_title":"Filter Deepfakes Pictures/Videos",
-        "default_popup":"popup.html"
+    "action": {
+        "default_title": "Filter Deepfakes Pictures/Videos",
+        "default_popup": "popup.html"
     }
-
-
-
-
-
-
-
 }
