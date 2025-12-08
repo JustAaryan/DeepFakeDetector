@@ -70,7 +70,7 @@ async function analyzeMediaElement(el) {
             const processingTime = response.processingTime || "N/A";
             const prediction = response.prediction || "Unknown";
             
-            console.log(`EfficientNetB4 Results:`);
+            console.log(`Model Results:`);
             console.log(`Prediction: ${prediction}`);
             console.log(`Fake: ${deepfakePercent}% | Real: ${realPercent}%`);
             console.log(`Confidence: ${confidence}%`);
@@ -89,7 +89,7 @@ async function analyzeMediaElement(el) {
                 const warning = document.createElement("div");
                 warning.innerHTML = `
                     <div style="font-size: 14px; font-weight: bold; margin-bottom: 5px;">
-                        ⚠️ DEEPFAKE DETECTED
+                        ⚠️ AI CONTENT DETECTED
                     </div>
                     <div style="font-size: 11px; line-height: 1.4;">
                         Fake: ${deepfakePercent}% | Real: ${realPercent}%<br>
