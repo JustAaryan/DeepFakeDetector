@@ -1,67 +1,65 @@
-// background.js - Browser-compatible Hugging Face Inference API
-// Token injected via environment or chrome.storage
+// background.js - Hugging Face Inference (router) integration for Chrome extension
+// Uses token stored in chrome.storage.local ('hf_token') or window.__HF_TOKEN__
 
-const HF_MODEL = "prithivMLmods/Deep-Fake-Detector-v2-Model";
-const HF_API_URL = `https://api-inference.huggingface.co/models/${HF_MODEL}`;
+let HF_MODEL = "prithivMLmods/Deep-Fake-Detector-v2-Model";
+const HF_ROUTER_FOR = (model) => `https://router.huggingface.co/hf-inference/models/${model}`;
 
 let HF_TOKEN = null;
 
-// Initialize token from environment or chrome.storage
-(async () => {
-    // Check chrome.storage first (user-provided or runtime)
+// Ensure token is loaded (reads chrome.storage.local if needed)
+async function ensureToken() {
+    if (HF_TOKEN) return HF_TOKEN;
     try {
-        const result = await new Promise((resolve) => {
+        const stored = await new Promise((resolve) => {
             chrome.storage?.local?.get(["hf_token"], (items) => {
                 resolve(items?.hf_token || null);
             });
         });
-        if (result) {
-            HF_TOKEN = result;
+        if (stored) {
+            HF_TOKEN = stored;
             console.log("✓ HF_TOKEN loaded from chrome.storage.local");
-            return;
+            return HF_TOKEN;
         }
     } catch (e) {
-        console.warn("Could not access chrome.storage:", e.message);
+        console.warn("Could not read chrome.storage:", e.message);
     }
 
-    // Fallback: try window or global environment (for bundled builds)
     if (typeof window !== 'undefined' && window.__HF_TOKEN__) {
         HF_TOKEN = window.__HF_TOKEN__;
         console.log("✓ HF_TOKEN loaded from window.__HF_TOKEN__");
+        return HF_TOKEN;
     }
 
-    if (!HF_TOKEN) {
-        console.warn("⚠️ HF_TOKEN not configured.");
-        console.warn("Set via: chrome.storage.local.set({hf_token: 'hf_...'})");
-    }
-})();
+    return null;
+}
 
+// converts base64 -> Blob (image/jpeg)
 function base64ToBlob(base64) {
     const binaryString = atob(base64);
     const bytes = new Uint8Array(binaryString.length);
     for (let i = 0; i < binaryString.length; i++) {
         bytes[i] = binaryString.charCodeAt(i);
     }
-    return new Blob([bytes], { type: "image/jpeg" });
+    return new Blob([bytes], { type: 'image/jpeg' });
 }
 
-async function postToHfInference(blob, token, attempt = 1, maxAttempts = 3) {
-    const headers = {
-        "Content-Type": "image/jpeg"
-    };
+// New: direct router-based query using raw bytes (Blob)
+async function queryHfRouter(model, blob, attempt = 1, maxAttempts = 3) {
+    const apiUrl = HF_ROUTER_FOR(model);
+    const token = await ensureToken();
 
-    if (token) {
-        headers["Authorization"] = `Bearer ${token}`;
-    }
+    const headers = {};
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+    // For raw image bytes:
+    headers["Content-Type"] = "image/jpeg";
 
     const controller = new AbortController();
     const timeoutMs = 30000;
     const timeoutHandle = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
-        console.log(`[Attempt ${attempt}/${maxAttempts}] Posting to ${HF_API_URL}`);
-
-        const response = await fetch(HF_API_URL, {
+        console.log(`[Attempt ${attempt}/${maxAttempts}] Router POST → ${apiUrl}`);
+        const resp = await fetch(apiUrl, {
             method: "POST",
             headers,
             body: blob,
@@ -69,130 +67,96 @@ async function postToHfInference(blob, token, attempt = 1, maxAttempts = 3) {
         });
 
         clearTimeout(timeoutHandle);
+        console.log("Router response status:", resp.status);
 
-        const statusCode = response.status;
-        console.log(`API Response Status: ${statusCode}`);
-
-        // Handle 410 Gone
-        if (statusCode === 410) {
-            const errorText = await response.text().catch(() => "");
-            console.error("410 Gone: Model endpoint no longer exists", errorText);
-            throw new Error(`Model endpoint gone (410). Check if model exists on Hugging Face.`);
+        if (resp.status === 410) {
+            const body = await resp.text().catch(() => "");
+            console.error("410 Gone (router):", body || "(no body)");
+            throw new Error(`Model endpoint gone (410) for ${model}: ${body}`);
         }
 
-        // Handle 429 Rate Limited
-        if (statusCode === 429) {
-            console.error("429 Rate Limited: Too many requests");
-            throw new Error("Rate limited (429). Add a valid HF token or wait before retrying.");
+        if (resp.status === 401 || resp.status === 403) {
+            const body = await resp.text().catch(() => "");
+            console.error("Auth error (router):", resp.status, body);
+            throw new Error(`Auth error ${resp.status} (router). Check HF token and access.`);
         }
 
-        // Handle 503 Service Unavailable (model loading)
-        if (statusCode === 503) {
-            const errorText = await response.text().catch(() => "{}");
-            console.log("503 Service Unavailable: Model is loading or unavailable");
+        if (resp.status === 429) {
+            throw new Error("Rate limited (429). Add a valid token or slow requests.");
+        }
 
+        if (resp.status === 503) {
+            const txt = await resp.text().catch(() => "{}");
+            console.log("503 from router (model maybe loading):", txt);
+            // Attempt backoff retries if guided by estimated_time
             try {
-                const errorData = JSON.parse(errorText);
-                const waitTime = Math.min((errorData.estimated_time || 10) * 1000, 25000);
+                const parsed = txt ? JSON.parse(txt) : {};
+                const wait = Math.min((parsed.estimated_time || 5) * 1000, 25000);
                 if (attempt < maxAttempts) {
-                    console.log(`Waiting ${(waitTime / 1000).toFixed(1)}s before retry...`);
-                    await new Promise(r => setTimeout(r, waitTime));
-                    return postToHfInference(blob, token, attempt + 1, maxAttempts);
+                    console.log(`Waiting ${(wait/1000).toFixed(1)}s before retry...`);
+                    await new Promise(r => setTimeout(r, wait));
+                    return queryHfRouter(model, blob, attempt + 1, maxAttempts);
                 }
             } catch (e) {
                 if (attempt < maxAttempts) {
-                    const waitTime = 2000 * attempt;
-                    console.log(`Waiting ${(waitTime / 1000).toFixed(1)}s before retry...`);
-                    await new Promise(r => setTimeout(r, waitTime));
-                    return postToHfInference(blob, token, attempt + 1, maxAttempts);
+                    await new Promise(r => setTimeout(r, 2000 * attempt));
+                    return queryHfRouter(model, blob, attempt + 1, maxAttempts);
                 }
             }
-
-            throw new Error(`Model unavailable (503) after ${attempt} attempts`);
+            throw new Error("503 Service Unavailable after retries");
         }
 
-        if (!response.ok) {
-            const errorText = await response.text().catch(() => "");
-            throw new Error(`HTTP ${statusCode}: ${errorText.substring(0, 150)}`);
+        if (!resp.ok) {
+            const txt = await resp.text().catch(() => "");
+            throw new Error(`HTTP ${resp.status} (router): ${txt.substring(0,200)}`);
         }
 
-        const result = await response.json();
-        console.log("API Response:", result);
-        return result;
+        const json = await resp.json();
+        return json;
 
-    } catch (error) {
+    } catch (err) {
         clearTimeout(timeoutHandle);
-        if (error.name === "AbortError") {
-            throw new Error("Request timeout (30s exceeded)");
-        }
-        throw error;
+        if (err.name === "AbortError") throw new Error("Request timed out (30s)");
+        throw err;
     }
 }
 
+// Reuse queryHfRouter from analyzeImage
 async function analyzeImage(base64Image) {
     const startTime = Date.now();
-
     try {
         console.log("Starting analysis...");
-        console.log("Image base64 length:", base64Image.length, "characters");
-
         const blob = base64ToBlob(base64Image);
-        console.log("Image blob size:", (blob.size / 1024).toFixed(2), "KB");
+        console.log("Blob size KB:", (blob.size/1024).toFixed(2));
 
-        if (!HF_TOKEN) {
-            console.warn("No HF_TOKEN set. Attempting public API (may fail or be slow)...");
-        }
-
-        const apiOutput = await postToHfInference(blob, HF_TOKEN);
+        const apiOutput = await queryHfRouter(HF_MODEL, blob, 1, 3);
 
         const endTime = Date.now();
         const processingTime = ((endTime - startTime) / 1000).toFixed(2);
-
         console.log("Raw API output:", apiOutput);
 
-        // Parse classification output
-        let deepfakeScore = 0;
-        let realScore = 0;
-        let confidence = 0;
-        let predictedLabel = "Unknown";
+        // Parse classification output (expected array of {label,score})
+        let deepfakeScore = 0, realScore = 0, confidence = 0, predictedLabel = "Unknown";
 
         if (Array.isArray(apiOutput) && apiOutput.length > 0) {
-            console.log("Parsing array response with", apiOutput.length, "entries");
-
-            const deepfakeEntry = apiOutput.find(r =>
-                r.label?.toLowerCase().includes("deepfake") ||
-                r.label?.toLowerCase().includes("fake")
-            );
-
-            const realEntry = apiOutput.find(r =>
-                r.label?.toLowerCase().includes("real") ||
-                r.label?.toLowerCase().includes("realism")
-            );
-
-            if (deepfakeEntry) {
-                deepfakeScore = deepfakeEntry.score || 0;
-                console.log("Deepfake score:", deepfakeScore);
-            }
-
-            if (realEntry) {
-                realScore = realEntry.score || 0;
-                console.log("Real score:", realScore);
-            }
-
-            if (deepfakeScore > realScore) {
-                predictedLabel = "DEEPFAKE";
-                confidence = deepfakeScore;
-            } else {
-                predictedLabel = "REAL";
-                confidence = realScore;
-            }
+            const deepfakeEntry = apiOutput.find(r => r.label?.toLowerCase().includes("deepfake") || r.label?.toLowerCase().includes("fake"));
+            const realEntry = apiOutput.find(r => r.label?.toLowerCase().includes("real") || r.label?.toLowerCase().includes("realism"));
+            if (deepfakeEntry) deepfakeScore = deepfakeEntry.score || 0;
+            if (realEntry) realScore = realEntry.score || 0;
+            if (deepfakeScore > realScore) { predictedLabel = "DEEPFAKE"; confidence = deepfakeScore; } else { predictedLabel = "REAL"; confidence = realScore; }
         } else if (apiOutput && typeof apiOutput === "object") {
-            console.log("Model returned object (not array), attempting to extract scores...");
-            // Some models may return different structures
-            if (apiOutput.deepfake !== undefined) {
-                deepfakeScore = apiOutput.deepfake;
-                predictedLabel = deepfakeScore > 0.5 ? "DEEPFAKE" : "REAL";
-                confidence = deepfakeScore;
+            // fallback: model returned object
+            if (apiOutput.label && apiOutput.score) {
+                const lab = (apiOutput.label || "").toLowerCase();
+                if (lab.includes("fake") || lab.includes("deepfake")) {
+                    deepfakeScore = apiOutput.score || 0;
+                    predictedLabel = "DEEPFAKE";
+                    confidence = deepfakeScore;
+                } else {
+                    realScore = apiOutput.score || 0;
+                    predictedLabel = "REAL";
+                    confidence = realScore;
+                }
             }
         }
 
@@ -200,69 +164,81 @@ async function analyzeImage(base64Image) {
         const realPercent = (realScore * 100).toFixed(2);
         const confidencePercent = (confidence * 100).toFixed(2);
 
-        console.log("═══════════════════════════════════");
-        console.log("ANALYSIS RESULTS:");
-        console.log(`Prediction: ${predictedLabel}`);
-        console.log(`Deepfake: ${deepfakePercent}% | Real: ${realPercent}%`);
-        console.log(`Confidence: ${confidencePercent}%`);
-        console.log(`Processing Time: ${processingTime}s`);
-        console.log("═══════════════════════════════════");
+        console.log("ANALYSIS:", { predictedLabel, deepfakePercent, realPercent, confidencePercent, processingTime });
 
-        const isDeepfake = deepfakeScore > 0.50;
+        const isDeepfake = deepfakeScore > 0.5;
 
-        return {
-            deepfake: isDeepfake,
-            nsfw: false,
-            scores: {
-                deepfake: deepfakeScore,
-                real: realScore,
-                nsfw: 0,
-                confidence: confidence
-            },
-            prediction: predictedLabel,
-            processingTime,
-            raw: apiOutput
-        };
-
-    } catch (error) {
+        return { deepfake: isDeepfake, nsfw: false, scores: { deepfake: deepfakeScore, real: realScore, nsfw: 0, confidence }, prediction: predictedLabel, processingTime, raw: apiOutput };
+    } catch (err) {
         const endTime = Date.now();
         const processingTime = ((endTime - startTime) / 1000).toFixed(2);
-
-        console.error("Analysis failed:", error.message);
-        console.error("Processing time:", processingTime, "seconds");
-
-        return {
-            deepfake: false,
-            nsfw: false,
-            error: error.message,
-            processingTime
-        };
+        console.error("analyzeImage error:", err.message);
+        return { deepfake: false, nsfw: false, error: err.message, processingTime };
     }
 }
 
-// Message listener
+// Model metadata probe helper (unchanged)
+async function checkModelAvailability(model) {
+    const metaUrl = `https://huggingface.co/api/models/${model}`;
+    try {
+        const resp = await fetch(metaUrl, { method: "GET" });
+        if (!resp.ok) {
+            const txt = await resp.text().catch(() => "");
+            console.warn(`Model metadata GET returned ${resp.status}: ${txt}`);
+            return { ok: false, status: resp.status, body: txt };
+        }
+        const json = await resp.json();
+        console.log("Model metadata:", {
+            id: json.modelId || json.id || model,
+            private: json.private,
+            pipeline_tag: json.pipeline_tag,
+            tags: json.tags?.slice(0,5)
+        });
+        return { ok: true, meta: json };
+    } catch (e) {
+        console.warn("Model metadata fetch failed:", e.message);
+        return { ok: false, error: e.message };
+    }
+}
+
+// startup self-test
+(async function startupSelfTest(){
+    try {
+        const token = await ensureToken();
+        const probe = await checkModelAvailability(HF_MODEL);
+        console.log("startup self_test:", { tokenPresent: !!token, probe });
+    } catch (e) {
+        console.warn("startup self_test failed:", e.message);
+    }
+})();
+
+// message listener: self_test, analyze_frame, fetch_image, set_token
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-    console.log("Message received:", msg.type);
+    (async () => {
+        if (msg?.type === "self_test") {
+            const token = await ensureToken();
+            const probe = await checkModelAvailability(HF_MODEL);
+            sendResponse({ tokenPresent: !!token, probe });
+            return;
+        }
 
-    if (msg?.type === "analyze_frame") {
-        let responded = false;
-        const timeout = setTimeout(() => {
-            if (!responded) {
-                console.warn("Response timeout - sending default");
-                responded = true;
-                sendResponse({ deepfake: false, nsfw: false, error: "timeout" });
-            }
-        }, 40000);
+        if (msg?.type === "analyze_frame") {
+            let responded = false;
+            const timeout = setTimeout(() => {
+                if (!responded) {
+                    responded = true;
+                    sendResponse({ deepfake: false, nsfw: false, error: "timeout" });
+                }
+            }, 40000);
 
-        analyzeImage(msg.image)
-            .then(result => {
+            const token = await ensureToken();
+            analyzeImage(msg.image).then(result => {
                 clearTimeout(timeout);
                 if (!responded) {
                     responded = true;
                     sendResponse(result);
                 }
-            })
-            .catch(err => {
+            }).catch(err => {
                 clearTimeout(timeout);
                 if (!responded) {
                     responded = true;
@@ -270,43 +246,30 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                 }
             });
 
-        return true; // keep channel open
-    }
+            return true;
+        }
 
-    if (msg?.type === "fetch_image") {
-        fetch(msg.url)
-            .then(r => r.blob())
-            .then(blob => {
+        if (msg?.type === "fetch_image") {
+            fetch(msg.url).then(r => r.blob()).then(blob => {
                 const reader = new FileReader();
-                reader.onloadend = () => {
-                    const base64 = reader.result.split(",")[1];
-                    sendResponse({ success: true, base64 });
-                };
+                reader.onloadend = () => sendResponse({ success: true, base64: reader.result.split(",")[1] });
                 reader.readAsDataURL(blob);
-            })
-            .catch(err => {
-                sendResponse({ success: false, error: err.message });
+            }).catch(err => sendResponse({ success: false, error: err.message }));
+            return true;
+        }
+
+        if (msg?.type === "set_token") {
+            chrome.storage.local.set({ hf_token: msg.token }, () => {
+                HF_TOKEN = msg.token;
+                console.log("✓ Token updated");
+                sendResponse({ success: true });
             });
-        return true;
-    }
+            return true;
+        }
 
-    if (msg?.type === "set_token") {
-        chrome.storage.local.set({ hf_token: msg.token }, () => {
-            HF_TOKEN = msg.token;
-            console.log("✓ Token updated");
-            sendResponse({ success: true });
-        });
-        return true;
-    }
-
-    sendResponse({ status: "unknown_message_type" });
+        sendResponse({ status: "unknown_message_type" });
+    })();
     return true;
 });
 
-console.log("═══════════════════════════════════════════════════════");
-console.log("🔍 Deepfake Detector - Background Service Active");
-console.log("═══════════════════════════════════════════════════════");
-console.log("Model:", HF_MODEL);
-console.log("API: Hugging Face Inference (browser-native fetch)");
-console.log("Token Status:", HF_TOKEN ? "✓ Configured" : "⚠️ Not set");
-console.log("═══════════════════════════════════════════════════════");
+console.log("Deepfake Detector background loaded. Model:", HF_MODEL);
