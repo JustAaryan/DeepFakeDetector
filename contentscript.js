@@ -1,4 +1,4 @@
-console.log("🟢🟢🟢 CONTENT SCRIPT STARTING 🟢🟢🟢");
+console.log("***CONTENT SCRIPT STARTING ...");
 console.log("URL:", window.location.href);
 console.log("Extension ID:", chrome.runtime?.id);
 console.log("Document ready state:", document.readyState);
@@ -29,43 +29,43 @@ async function analyzeMediaElement(el) {
         
         // Check if extension context is still valid
         if (!chrome.runtime?.id) {
-            console.warn("⚠️ Extension context invalidated - skipping");
+            console.warn("Extension context invalidated - skipping");
             stats.failed++;
             return;
         }
         
         const dataUrl = await elementToBase64(el);
         
-        console.log("📤 Sending to background script...");
+        console.log("Sending to background script...");
         chrome.runtime.sendMessage({
             type: "analyze_frame",
             image: dataUrl
         }, response => {
             // Check if extension context is still valid
             if (!chrome.runtime?.id) {
-                console.warn("⚠️ Extension context invalidated during response");
+                console.warn("Extension context invalidated during response");
                 stats.failed++;
                 return;
             }
             
             if (chrome.runtime.lastError) {
-                console.error("❌ Message error:", chrome.runtime.lastError.message);
+                console.error("Message error:", chrome.runtime.lastError.message);
                 stats.failed++;
                 return;
             }
             
             if (!response) {
-                console.error("❌ No response from background script");
+                console.error("No response from background script");
                 stats.failed++;
                 return;
             }
 
-            console.log("✅ Analysis result:", response);
+            console.log("Analysis result:", response);
             stats.successful++;
 
             // Check for errors
             if (response.error) {
-                console.error("❌ Analysis error:", response.error);
+                console.error("Analysis error:", response.error);
                 stats.failed++;
                 return;
             }
@@ -77,15 +77,15 @@ async function analyzeMediaElement(el) {
             const processingTime = response.processingTime || "N/A";
             const prediction = response.prediction || "Unknown";
             
-            console.log(`📊 Vision Transformer (ViT) Results:`);
-            console.log(`   🎯 Prediction: ${prediction}`);
-            console.log(`   🔴 Deepfake Score: ${deepfakePercent}%`);
-            console.log(`   🟢 Realism Score: ${realPercent}%`);
-            console.log(`   📈 Confidence: ${confidence}%`);
-            console.log(`   ⏱️  Processing Time: ${processingTime}s`);
+            console.log(`Vision Transformer (ViT) Results:`);
+            console.log(`Prediction: ${prediction}`);
+            console.log(`Deepfake Score: ${deepfakePercent}%`);
+            console.log(`Realism Score: ${realPercent}%`);
+            console.log(`Confidence: ${confidence}%`);
+            console.log(`Processing Time: ${processingTime}s`);
 
             if (response.deepfake || response.nsfw) {
-                console.log("🚨🚨🚨 DEEPFAKE DETECTED! 🚨🚨🚨");
+                console.log("DEEPFAKE DETECTED!");
                 stats.flagged++;
                 
                 el.style.filter = "blur(20px)";
@@ -104,7 +104,7 @@ async function analyzeMediaElement(el) {
                         <strong>Realism:</strong> ${realPercent}%<br>
                         <strong>Confidence:</strong> ${confidence}%<br>
                         <span style="font-size: 10px; opacity: 0.85; margin-top: 4px; display: block;">
-                            ⏱️ ${processingTime}s | Vision Transformer
+                             ${processingTime}s | Vision Transformer
                         </span>
                     </div>
                 `;
@@ -132,19 +132,19 @@ async function analyzeMediaElement(el) {
                     el.parentElement.insertBefore(warning, el);
                 }
             } else {
-                console.log(`✅ VERIFIED REAL IMAGE`);
+                console.log(`VERIFIED REAL IMAGE`);
                 console.log(`   Deepfake: ${deepfakePercent}% | Realism: ${realPercent}% | ${processingTime}s`);
             }
             
-            console.log("📊 Session Stats:", stats);
+            console.log("Session Stats:", stats);
         });
 
     } catch (e) {
         if (e.message.includes("CORS_BLOCKED")) {
-            console.warn("⚠️ Skipping CORS-protected image:", (el.src || "").substring(0, 60));
+            console.warn("Skipping CORS-protected image:", (el.src || "").substring(0, 60));
             stats.corsBlocked++;
         } else {
-            console.error("❌ Failed to analyze element:", e);
+            console.error("Failed to analyze element:", e);
             stats.failed++;
         }
     }
@@ -180,10 +180,10 @@ function elementToBase64(el) {
                 const dataUrl = canvas.toDataURL("image/jpeg", 0.8);
                 const base64Only = dataUrl.split(',')[1];
                 
-                console.log("✅ Base64 conversion successful, length:", base64Only.length, "chars");
+                console.log("Base64 conversion successful, length:", base64Only.length, "chars");
                 resolve(base64Only);
             } catch (securityError) {
-                console.warn("⚠️ CORS blocked - trying fetch method for:", el.src);
+                console.warn("CORS blocked - trying fetch method for:", el.src);
                 
                 // Alternative: Try to fetch the image through background script
                 // This won't work for all images, but worth trying
@@ -197,15 +197,15 @@ function elementToBase64(el) {
 }
 
 // Listen for messages from popup
-console.log("🎧 Setting up message listener...");
+console.log("Setting up message listener...");
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-    console.log("📨 Message received in content script:", msg);
+    console.log("Message received in content script:", msg);
 
     if (msg.type === "manual_scan") {
-        console.log("📡 Manual scan triggered from popup!");
+        console.log("Manual scan triggered from popup!");
         
         // Show on-page notification
-        showNotification("🔍 Scanning images for deepfakes...");
+        showNotification("Scanning images for deepfakes...");
         
         // TEST: Just respond immediately without scanning
         sendResponse({ 
@@ -227,7 +227,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
     return true; // Keep channel open
 });
-console.log("✅ Message listener registered");
+console.log("Message listener registered");
 
 // Show on-page notification
 function showNotification(message, duration = 5000) {
@@ -275,9 +275,9 @@ function showNotification(message, duration = 5000) {
 
 // Observe images & videos
 function watchMedia() {
-    console.log("👀 Watching for media elements...");
+    console.log("Watching for media elements...");
     const media = document.querySelectorAll("img, video");
-    console.log(`📊 Found ${media.length} media elements on page`);
+    console.log(`Found ${media.length} media elements on page`);
 
     let scannedCount = 0;
     let skippedCount = 0;
@@ -332,24 +332,24 @@ function watchMedia() {
         }
     });
     
-    console.log(`✅ Processing ${scannedCount} new elements`);
-    console.log(`⏭️  Skipped ${skippedCount} already-scanned elements`);
+    console.log(`Processing ${scannedCount} new elements`);
+    console.log(`Skipped ${skippedCount} already-scanned elements`);
 }
 
 
 // Initial scan with delay
-console.log("⏱️ Scheduling initial scan in 2 seconds...");
+console.log("Scheduling initial scan in 2 seconds...");
 setTimeout(() => {
-    console.log("🚀 Running initial scan");
+    console.log("Running initial scan");
     watchMedia();
 }, 2000);
 
 // Periodic scan for dynamically loaded content
-console.log("⏱️ Setting up periodic scan (every 5 seconds)");
+console.log("Setting up periodic scan (every 5 seconds)");
 setInterval(() => {
-    console.log("🔄 Periodic scan triggered");
+    console.log("Periodic scan triggered");
     watchMedia();
 }, 5000);
 
-console.log("🟢 Content script fully loaded and ready!");
+console.log("Content script fully loaded and ready!");
 console.log("==================================================");

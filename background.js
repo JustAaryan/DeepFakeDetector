@@ -1,9 +1,24 @@
-import { InferenceClient } from "@huggingface/inference";
 const HF_MODEL = "prithivMLmods/Deep-Fake-Detector-v2-Model";
 const HF_API_URL = `https://router.huggingface.co/hf-inference/models/prithivMLmods/Deep-Fake-Detector-v2-Model`;
 
 // Get free token at: https://huggingface.co/settings/tokens
-const HF_API_TOKEN = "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"; // Empty for public access
+// NOTE: Do NOT leave this as the string "null" — that sends `Authorization: Bearer null`.
+// For manual insertion leave empty string `""` to use public access (no header),
+// or set to a real token before loading the extension.
+const HF_API_TOKEN = ""; // Empty for public access
+
+// Helper: read token from chrome.storage.local (service worker can access this)
+function getStoredToken() {
+    return new Promise(resolve => {
+        try {
+            chrome.storage.local.get(['HF_API_TOKEN'], result => {
+                resolve(result?.HF_API_TOKEN || '');
+            });
+        } catch (e) {
+            resolve('');
+        }
+    });
+}
 
 // Listen for requests from content script
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
@@ -89,10 +104,16 @@ async function analyzeImage(base64Image) {
         const headers = {
             "Content-Type": "image/jpeg"
         };
-        
-        if (HF_API_TOKEN) {
-            headers["Authorization"] = `Bearer ${HF_API_TOKEN}`;
-            console.log("Using API token for faster inference");
+
+        // Prefer token stored in chrome.storage; fall back to the build-time/default HF_API_TOKEN.
+        const storedToken = await getStoredToken();
+        const tokenToUse = (storedToken && storedToken !== "null" && storedToken.trim() !== "") ? storedToken : HF_API_TOKEN;
+
+        if (tokenToUse && tokenToUse !== "null" && tokenToUse.trim() !== "") {
+            headers["Authorization"] = `Bearer ${tokenToUse}`;
+            console.log("Using HF token from storage/build for faster inference");
+        } else {
+            console.log("No valid HF API token available — using public inference (may be slower or rate-limited)");
         }
 
         console.log("Sending to EfficientNetB4 model...");
@@ -182,8 +203,8 @@ async function analyzeImage(base64Image) {
         console.log(`Prediction: ${predictedLabel}`);
         console.log(`Confidence: ${confidencePercent}%`);
 
-        // Threshold: Consider deepfake if score > 50%
-        const isDeepfake = deepfakeScore > 0.50;
+        // Threshold: Consider deepfake if score > 67%
+        const isDeepfake = deepfakeScore > 0.67;
 
         return {
             deepfake: isDeepfake,
@@ -220,5 +241,4 @@ console.log("Model: EfficientNetB4 (ReDeepFake)");
 console.log("Architecture: CNN-based EfficientNetB4");
 console.log("Trained on: DFDC Dataset (100K+ images)");
 console.log("Optimized for: Real vs Fake image detection");
-
 
