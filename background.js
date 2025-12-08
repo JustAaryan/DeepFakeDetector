@@ -9,7 +9,7 @@ const HF_MODEL = "dataflow/redeepfake-efficientnetb4";
 const HF_API_URL = `https://api-inference.huggingface.co/models/${HF_MODEL}`;
 
 // Get free token at: https://huggingface.co/settings/tokens
-const HF_API_TOKEN = ""; // Empty for public access
+const HF_API_TOKEN = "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"; // Empty for public access
 
 // Listen for requests from content script
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
