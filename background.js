@@ -2,7 +2,7 @@ import { InferenceClient } from "@huggingface/inference";
 
 // Initialize Hugging Face Inference Client
 // Get free token at: https://huggingface.co/settings/tokens
-const HF_API_TOKEN = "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";
+const HF_API_TOKEN = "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";
 const HF_MODEL = "prithivMLmods/Deep-Fake-Detector-v2-Model";
 
 const client = new InferenceClient(HF_API_TOKEN);
