@@ -1,15 +1,9 @@
-//Hive Moderation credentials
-// const ACCESS_KEY = "H211SgrB8qhKkBrf";
-// const SECRET_KEY = "55Q9XtU5N5XiqmxpjrsAcA==";
-// Using ReDeepFake EfficientNetB4 Model for Deepfake Detection
-// Model: dataflow/redeepfake-efficientnetb4 (Trained on DFDC dataset)
-// This is a high-accuracy EfficientNetB4-based CNN specifically trained for deepfake detection
-
-const HF_MODEL = "dataflow/redeepfake-efficientnetb4";
-const HF_API_URL = `https://api-inference.huggingface.co/models/${HF_MODEL}`;
+import { InferenceClient } from "@huggingface/inference";
+const HF_MODEL = "prithivMLmods/Deep-Fake-Detector-v2-Model";
+const HF_API_URL = `https://router.huggingface.co/hf-inference/models/prithivMLmods/Deep-Fake-Detector-v2-Model`;
 
 // Get free token at: https://huggingface.co/settings/tokens
-const HF_API_TOKEN = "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"; // Empty for public access
+const HF_API_TOKEN = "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"; // Empty for public access
 
 // Listen for requests from content script
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
