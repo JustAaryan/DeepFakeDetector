@@ -1,0 +1,9 @@
+*
+!*.js
+!*.html
+!*.css
+!.gitignore
+
+
+*.env
+*node_modules
