@@ -166,7 +166,7 @@ async function analyzeImage(base64Image) {
 
         console.log("ANALYSIS:", { predictedLabel, deepfakePercent, realPercent, confidencePercent, processingTime });
 
-        const isDeepfake = deepfakeScore > 0.5;
+        const isDeepfake = deepfakeScore > 0.67;
 
         return { deepfake: isDeepfake, nsfw: false, scores: { deepfake: deepfakeScore, real: realScore, nsfw: 0, confidence }, prediction: predictedLabel, processingTime, raw: apiOutput };
     } catch (err) {

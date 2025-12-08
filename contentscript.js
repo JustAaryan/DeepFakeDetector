@@ -77,7 +77,7 @@ async function analyzeMediaElement(el) {
             console.log(`Time: ${processingTime}s`);
 
             if (response.deepfake || response.nsfw) {
-                console.log("FLAGGED AS DEEPFAKE!");
+                console.log("FLAGGED AS FAKE AI CONTENT!");
                 stats.flagged++;
                 
                 el.style.filter = "blur(20px)";
@@ -94,7 +94,7 @@ async function analyzeMediaElement(el) {
                     <div style="font-size: 11px; line-height: 1.4;">
                         Fake: ${deepfakePercent}% | Real: ${realPercent}%<br>
                         Confidence: ${confidence}% | ${processingTime}s<br>
-                        <span style="font-size: 10px; opacity: 0.9;">EfficientNetB4 Model</span>
+                        <span style="font-size: 10px; opacity: 0.9;">Fake Detector Model v2</span>
                     </div>
                 `;
                 warning.style.cssText = `
