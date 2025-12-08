@@ -1,15 +1,11 @@
-//Hive Moderation credentials
-// const ACCESS_KEY = "H211SgrB8qhKkBrf";
-// const SECRET_KEY = "55Q9XtU5N5XiqmxpjrsAcA==";
-// Using ReDeepFake EfficientNetB4 Model for Deepfake Detection
-// Model: dataflow/redeepfake-efficientnetb4 (Trained on DFDC dataset)
-// This is a high-accuracy EfficientNetB4-based CNN specifically trained for deepfake detection
+import { InferenceClient } from "@huggingface/inference";
 
-const HF_MODEL = "dataflow/redeepfake-efficientnetb4";
-const HF_API_URL = `https://api-inference.huggingface.co/models/${HF_MODEL}`;
-
+// Initialize Hugging Face Inference Client
 // Get free token at: https://huggingface.co/settings/tokens
-const HF_API_TOKEN = ""; // Empty for public access
+const HF_API_TOKEN = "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";
+const HF_MODEL = "prithivMLmods/Deep-Fake-Detector-v2-Model";
+
+const client = new InferenceClient(HF_API_TOKEN);
 
 // Listen for requests from content script
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
@@ -81,119 +77,88 @@ function base64ToBlob(base64) {
     return new Blob([bytes], { type: 'image/jpeg' });
 }
 
-// Main Analysis Function using EfficientNetB4
+// Main Analysis Function using Hugging Face InferenceClient
 async function analyzeImage(base64Image) {
     const startTime = Date.now();
     
     try {
-        console.log("Preparing EfficientNetB4 analysis...");
+        console.log("Preparing deepfake analysis...");
         console.log("Image data length:", base64Image.length, "chars");
         
         const blob = base64ToBlob(base64Image);
         console.log("Blob size:", (blob.size / 1024).toFixed(2), "KB");
 
-        const headers = {
-            "Content-Type": "image/jpeg"
-        };
+        console.log("Sending to Hugging Face model:", HF_MODEL);
         
-        if (HF_API_TOKEN) {
-            headers["Authorization"] = `Bearer ${HF_API_TOKEN}`;
-            console.log("Using API token for faster inference");
-        }
-
-        console.log("Sending to EfficientNetB4 model...");
-        console.log("Model:", HF_MODEL);
-        
-        const response = await fetch(HF_API_URL, {
-            method: "POST",
-            headers: headers,
-            body: blob
+        // Use InferenceClient for image classification
+        const output = await client.imageClassification({
+            data: blob,
+            model: HF_MODEL
         });
 
-        console.log("Response status:", response.status);
-        
-        if (!response.ok) {
-            const errorText = await response.text();
-            console.error("API Error:", response.status, errorText);
-            
-            // Handle model loading
-            if (response.status === 503) {
-                try {
-                    const errorData = JSON.parse(errorText);
-                    if (errorData.estimated_time) {
-                        const waitTime = Math.min(errorData.estimated_time * 1000, 25000);
-                        console.log(`EfficientNetB4 model loading, estimated wait: ${(waitTime/1000).toFixed(1)}s`);
-                        await new Promise(resolve => setTimeout(resolve, waitTime));
-                        return analyzeImage(base64Image); // Retry
-                    }
-                } catch (e) {
-                    console.log("Model loading, waiting 20 seconds...");
-                    await new Promise(resolve => setTimeout(resolve, 20000));
-                    return analyzeImage(base64Image); // Retry
-                }
-            }
-            
-            throw new Error(`HTTP error! status: ${response.status}`);
-        }
-
-        const data = await response.json();
         const endTime = Date.now();
         const processingTime = ((endTime - startTime) / 1000).toFixed(2);
         
-        console.log("EfficientNetB4 Response:", data);
+        console.log("API Response:", output);
         console.log("Processing time:", processingTime, "seconds");
 
-        // Parse EfficientNetB4 response
-        // Expected format: [{"label": "REAL", "score": 0.XX}, {"label": "FAKE", "score": 0.YY}]
+        // Parse image classification response
+        // Expected format: [{"label": "Realism", "score": 0.XX}, {"label": "Deepfake", "score": 0.YY}]
         
         let deepfakeScore = 0;
         let realScore = 0;
         let confidence = 0;
         let predictedLabel = "Unknown";
         
-        if (Array.isArray(data)) {
-            // Find fake and real scores
-            const fakeResult = data.find(r => 
-                r.label?.toUpperCase().includes('FAKE') || 
-                r.label?.toUpperCase().includes('DEEPFAKE')
+        if (Array.isArray(output)) {
+            // Find deepfake and real scores
+            const fakeResult = output.find(r => 
+                r.label?.toLowerCase().includes('deepfake') || 
+                r.label?.toLowerCase().includes('fake')
             );
             
-            const realResult = data.find(r =>
-                r.label?.toUpperCase().includes('REAL')
+            const realResult = output.find(r =>
+                r.label?.toLowerCase().includes('real') ||
+                r.label?.toLowerCase().includes('realism')
             );
             
             if (fakeResult) {
                 deepfakeScore = fakeResult.score;
-                predictedLabel = "FAKE";
             }
             
             if (realResult) {
                 realScore = realResult.score;
-                if (realScore > deepfakeScore) {
-                    predictedLabel = "REAL";
-                }
             }
             
-            // Confidence is the highest score
-            confidence = Math.max(deepfakeScore, realScore);
+            // Determine prediction based on highest score
+            if (deepfakeScore > realScore) {
+                predictedLabel = "DEEPFAKE";
+                confidence = deepfakeScore;
+            } else {
+                predictedLabel = "REAL";
+                confidence = realScore;
+            }
         }
 
         const deepfakePercent = (deepfakeScore * 100).toFixed(2);
         const realPercent = (realScore * 100).toFixed(2);
         const confidencePercent = (confidence * 100).toFixed(2);
         
+        console.log("═══════════════════════════════════");
         console.log("Analysis Results:");
+        console.log(`Prediction: ${predictedLabel}`);
         console.log(`Deepfake Score: ${deepfakePercent}%`);
         console.log(`Real Score: ${realPercent}%`);
-        console.log(`Prediction: ${predictedLabel}`);
         console.log(`Confidence: ${confidencePercent}%`);
+        console.log(`Processing Time: ${processingTime}s`);
+        console.log("═══════════════════════════════════");
 
         // Threshold: Consider deepfake if score > 50%
         const isDeepfake = deepfakeScore > 0.50;
 
         return {
             deepfake: isDeepfake,
-            nsfw: false, // This model doesn't detect NSFW
+            nsfw: false,
             scores: { 
                 deepfake: deepfakeScore,
                 real: realScore,
@@ -202,14 +167,14 @@ async function analyzeImage(base64Image) {
             },
             prediction: predictedLabel,
             processingTime: processingTime,
-            raw: data
+            raw: output
         };
 
     } catch (err) {
         const endTime = Date.now();
         const processingTime = ((endTime - startTime) / 1000).toFixed(2);
         
-        console.error("EfficientNetB4 error:", err);
+        console.error("Deepfake detection error:", err);
         console.error("Failed after:", processingTime, "seconds");
         
         return { 
@@ -221,10 +186,17 @@ async function analyzeImage(base64Image) {
     }
 }
 
-console.log("Deepfake Detector loaded");
-console.log("Model: EfficientNetB4 (ReDeepFake)");
-console.log("Architecture: CNN-based EfficientNetB4");
-console.log("Trained on: DFDC Dataset (100K+ images)");
-console.log("Optimized for: Real vs Fake image detection");
-
-
+console.log("═══════════════════════════════════════════════════════");
+console.log("🔍 Deepfake Detector - Background Service Active");
+console.log("═══════════════════════════════════════════════════════");
+console.log("Model: Deep-Fake-Detector-v2-Model");
+console.log("API: Hugging Face Inference Client");
+console.log("Accuracy: ~92% (Precision: 96.8% / Recall: 97.2%)");
+console.log("Input Size: 224x224 RGB images");
+console.log("Labels: Realism vs Deepfake");
+console.log("═══════════════════════════════════════════════════════");
+console.log("📝 Notes:");
+console.log("• Using official Hugging Face InferenceClient SDK");
+console.log("• API token required: https://huggingface.co/settings/tokens");
+console.log("• First request may take 20-30s (model loading)");
+console.log("═══════════════════════════════════════════════════════");
