@@ -1,4 +1,4 @@
-console.log("***CONTENT SCRIPT STARTING ...");
+console.log("contentscript is loading...");
 console.log("URL:", window.location.href);
 console.log("Extension ID:", chrome.runtime?.id);
 console.log("Document ready state:", document.readyState);
@@ -9,7 +9,8 @@ let stats = {
     corsBlocked: 0,
     successful: 0,
     failed: 0,
-    flagged: 0
+    flagged: 0,
+    noResponse: 0  // Track no-response errors
 };
 
 // Test if chrome APIs are available
@@ -25,7 +26,7 @@ async function analyzeMediaElement(el) {
     stats.analyzed++;
     
     try {
-        console.log("Analyzing element:", el.tagName, (el.src || el.currentSrc || "").substring(0, 80));
+        console.log(`[${stats.analyzed}] Analyzing:`, el.tagName, (el.src || el.currentSrc || "").substring(0, 80));
         
         // Check if extension context is still valid
         if (!chrome.runtime?.id) {
@@ -36,115 +37,140 @@ async function analyzeMediaElement(el) {
         
         const dataUrl = await elementToBase64(el);
         
-        console.log("Sending to background script...");
-        chrome.runtime.sendMessage({
-            type: "analyze_frame",
-            image: dataUrl
-        }, response => {
-            // Check if extension context is still valid
-            if (!chrome.runtime?.id) {
-                console.warn("Extension context invalidated during response");
-                stats.failed++;
-                return;
-            }
-            
-            if (chrome.runtime.lastError) {
-                console.error("Message error:", chrome.runtime.lastError.message);
-                stats.failed++;
-                return;
-            }
-            
-            if (!response) {
-                console.error("No response from background script");
-                stats.failed++;
-                return;
-            }
-
-            console.log("Analysis result:", response);
-            stats.successful++;
-
-            // Check for errors
-            if (response.error) {
-                console.error("Analysis error:", response.error);
-                stats.failed++;
-                return;
-            }
-
-            // Display detailed results
-            const deepfakePercent = ((response.scores?.deepfake || 0) * 100).toFixed(1);
-            const realPercent = ((response.scores?.real || 0) * 100).toFixed(1);
-            const confidence = ((response.scores?.confidence || 0) * 100).toFixed(1);
-            const processingTime = response.processingTime || "N/A";
-            const prediction = response.prediction || "Unknown";
-            
-            console.log(`Vision Transformer (ViT) Results:`);
-            console.log(`Prediction: ${prediction}`);
-            console.log(`Deepfake Score: ${deepfakePercent}%`);
-            console.log(`Realism Score: ${realPercent}%`);
-            console.log(`Confidence: ${confidence}%`);
-            console.log(`Processing Time: ${processingTime}s`);
-
-            if (response.deepfake || response.nsfw) {
-                console.log("AI CONTENT DETECTED!");
-                stats.flagged++;
-                
-                el.style.filter = "blur(20px)";
-                el.style.border = "5px solid #ff0000";
-                el.style.boxShadow = "0 0 20px rgba(255, 0, 0, 0.8)";
-                el.setAttribute("data-ai-flagged", "true");
-                
-                // Add warning overlay with detailed info
-                const warning = document.createElement("div");
-                warning.innerHTML = `
-                    <div style="font-size: 15px; font-weight: bold; margin-bottom: 6px;">
-                        !!!AI Content Detected!!!
-                    </div>
-                    <div style="font-size: 11px; line-height: 1.5;">
-                        <strong>Deepfake:</strong> ${deepfakePercent}%<br>
-                        <strong>Realism:</strong> ${realPercent}%<br>
-                        <strong>Confidence:</strong> ${confidence}%<br>
-                        <span style="font-size: 10px; opacity: 0.85; margin-top: 4px; display: block;">
-                             ${processingTime}s | Vision Transformer
-                        </span>
-                    </div>
-                `;
-                warning.style.cssText = `
-                    position: absolute;
-                    top: 5px;
-                    left: 5px;
-                    right: 5px;
-                    background: linear-gradient(135deg, #ff0000 0%, #dc0000 100%);
-                    color: white;
-                    padding: 12px;
-                    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif;
-                    z-index: 999999;
-                    border-radius: 8px;
-                    box-shadow: 0 6px 20px rgba(255, 0, 0, 0.4);
-                    backdrop-filter: blur(10px);
-                    border: 2px solid rgba(255, 255, 255, 0.3);
-                `;
-                
-                // Wrap element if needed
-                if (el.parentElement) {
-                    if (el.parentElement.style.position !== "relative" && el.parentElement.style.position !== "absolute") {
-                        el.parentElement.style.position = "relative";
+        console.log("→ Sending to background script...");
+        
+        // Add timeout for response
+        const RESPONSE_TIMEOUT = 10000; // 10 seconds
+        
+        const response = await Promise.race([
+            new Promise((resolve, reject) => {
+                chrome.runtime.sendMessage({
+                    type: "analyze_frame",
+                    image: dataUrl
+                }, response => {
+                    // Check for errors
+                    if (chrome.runtime.lastError) {
+                        console.error("Message error:", chrome.runtime.lastError.message);
+                        reject(new Error(chrome.runtime.lastError.message));
+                        return;
                     }
-                    el.parentElement.insertBefore(warning, el);
+                    
+                    if (!response) {
+                        console.error("No response from background script");
+                        reject(new Error("No response"));
+                        return;
+                    }
+                    
+                    resolve(response);
+                });
+            }),
+            new Promise((_, reject) => 
+                setTimeout(() => reject(new Error("TIMEOUT: Background script not responding after 10s")), RESPONSE_TIMEOUT)
+            )
+        ]);
+
+        console.log("← Analysis result received:", response);
+        stats.successful++;
+
+        // Check for errors in response
+        if (response.error) {
+            console.error("Analysis error:", response.error);
+            stats.failed++;
+            return;
+        }
+
+        // Extract scores with defaults
+        const scores = response.scores || { deepfake: 0, real: 0, confidence: 0 };
+        const deepfakePercent = ((scores.deepfake || 0) * 100).toFixed(1);
+        const realPercent = ((scores.real || 0) * 100).toFixed(1);
+        const confidence = ((scores.confidence || 0) * 100).toFixed(1);
+        const processingTime = response.processingTime || "N/A";
+        const prediction = response.prediction || "Unknown";
+        
+        // Log results
+        console.log(`Vision Transformer (ViT) Results:`);
+        console.log(`  Prediction: ${prediction}`);
+        console.log(`  Deepfake Score: ${deepfakePercent}%`);
+        console.log(`  Realism Score: ${realPercent}%`);
+        console.log(`  Confidence: ${confidence}%`);
+        console.log(`  Processing Time: ${processingTime}s`);
+
+        // Check if content should be flagged
+        if (response.deepfake || response.nsfw) {
+            console.log("AI CONTENT DETECTED! Flagging element...");
+            stats.flagged++;
+            
+            // Apply visual effects
+            el.style.filter = "blur(20px)";
+            el.style.border = "5px solid #ff0000";
+            el.style.boxShadow = "0 0 20px rgba(255, 0, 0, 0.8)";
+            el.setAttribute("data-ai-flagged", "true");
+            
+            // Create warning overlay
+            const warning = document.createElement("div");
+            warning.innerHTML = `
+                <div style="font-size: 15px; font-weight: bold; margin-bottom: 6px;">
+                    ⚠️ AI Content Detected!
+                </div>
+                <div style="font-size: 11px; line-height: 1.5;">
+                    <strong>Deepfake:</strong> ${deepfakePercent}%<br>
+                    <strong>Realism:</strong> ${realPercent}%<br>
+                    <strong>Confidence:</strong> ${confidence}%<br>
+                    <span style="font-size: 10px; opacity: 0.85; margin-top: 4px; display: block;">
+                        ${processingTime}s | Vision Transformer
+                    </span>
+                </div>
+            `;
+            warning.style.cssText = `
+                position: absolute;
+                top: 5px;
+                left: 5px;
+                right: 5px;
+                background: linear-gradient(135deg, #ff0000 0%, #dc0000 100%);
+                color: white;
+                padding: 12px;
+                font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif;
+                z-index: 999999;
+                border-radius: 8px;
+                box-shadow: 0 6px 20px rgba(255, 0, 0, 0.4);
+                backdrop-filter: blur(10px);
+                border: 2px solid rgba(255, 255, 255, 0.3);
+                pointer-events: none;
+            `;
+            
+            // Position the warning overlay
+            if (el.parentElement) {
+                const parentStyle = window.getComputedStyle(el.parentElement);
+                if (parentStyle.position === 'static') {
+                    el.parentElement.style.position = 'relative';
                 }
-            } else {
-                console.log(`VERIFIED REAL IMAGE`);
-                console.log(`   Deepfake: ${deepfakePercent}% | Realism: ${realPercent}% | ${processingTime}s`);
+                el.parentElement.insertBefore(warning, el);
             }
             
-            console.log("Session Stats:", stats);
-        });
-
+            console.log("✓ Element flagged successfully");
+        } else {
+            console.log(`✓ VERIFIED REAL IMAGE`);
+            console.log(`  Deepfake: ${deepfakePercent}% | Realism: ${realPercent}% | ${processingTime}s`);
+        }
+        
+        console.log("Session Stats:", stats);
+        
     } catch (e) {
         if (e.message.includes("CORS_BLOCKED")) {
             console.warn("Skipping CORS-protected image:", (el.src || "").substring(0, 60));
             stats.corsBlocked++;
+        } else if (e.message.includes("TIMEOUT")) {
+            console.error("CRITICAL: Background script timeout!");
+            console.error("This means background.js is NOT responding to messages.");
+            console.error("Solution: Check chrome://extensions → Inspect views: service worker");
+            stats.noResponse++;
+            
+            // Show error notification on first timeout
+            if (stats.noResponse === 1) {
+                showNotification("Background script not responding! Check extension.", 8000);
+            }
         } else {
-            console.error("Failed to analyze element:", e);
+            console.error("✗ Failed to analyze element:", e);
             stats.failed++;
         }
     }
@@ -160,37 +186,45 @@ function elementToBase64(el) {
             const width = el.naturalWidth || el.videoWidth || el.width;
             const height = el.naturalHeight || el.videoHeight || el.height;
             
-            console.log("Element dimensions:", width, "x", height);
+            console.log("  Element dimensions:", width, "x", height);
             
             if (!width || !height) {
                 reject(new Error("Element has no dimensions"));
                 return;
             }
             
-            canvas.width = Math.min(width, 800);
-            canvas.height = Math.min(height, 800);
+            // Limit size for performance
+            const maxDim = 800;
+            let canvasWidth = width;
+            let canvasHeight = height;
+            
+            if (width > maxDim || height > maxDim) {
+                const scale = maxDim / Math.max(width, height);
+                canvasWidth = Math.floor(width * scale);
+                canvasHeight = Math.floor(height * scale);
+            }
+            
+            canvas.width = canvasWidth;
+            canvas.height = canvasHeight;
 
             const ctx = canvas.getContext("2d");
             
             // Try to draw - this will fail for CORS-protected images
             try {
-                ctx.drawImage(el, 0, 0, canvas.width, canvas.height);
+                ctx.drawImage(el, 0, 0, canvasWidth, canvasHeight);
                 
                 // Try to export - this will fail if canvas is tainted
                 const dataUrl = canvas.toDataURL("image/jpeg", 0.8);
                 const base64Only = dataUrl.split(',')[1];
                 
-                console.log("Base64 conversion successful, length:", base64Only.length, "chars");
+                console.log("  ✓ Base64 conversion successful, length:", base64Only.length, "chars");
                 resolve(base64Only);
             } catch (securityError) {
-                console.warn("CORS blocked - trying fetch method for:", el.src);
-                
-                // Alternative: Try to fetch the image through background script
-                // This won't work for all images, but worth trying
+                console.warn("  CORS blocked - cannot access image data:", el.src);
                 reject(new Error("CORS_BLOCKED: " + securityError.message));
             }
         } catch (e) {
-            console.error("Canvas error:", e);
+            console.error("  ✗ Canvas error:", e);
             reject(e);
         }
     });
@@ -207,14 +241,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         // Show on-page notification
         showNotification("Scanning images for deepfakes...");
         
-        // TEST: Just respond immediately without scanning
+        // Respond immediately
         sendResponse({ 
             status: "scan_started", 
             timestamp: Date.now(),
             message: "Content script is working!" 
         });
         
-        // Then do the actual scan
+        // Start the scan
         setTimeout(() => {
             watchMedia();
             // Update notification after scan starts
@@ -336,7 +370,6 @@ function watchMedia() {
     console.log(`Skipped ${skippedCount} already-scanned elements`);
 }
 
-
 // Initial scan with delay
 console.log("Scheduling initial scan in 2 seconds...");
 setTimeout(() => {
@@ -352,4 +385,34 @@ setInterval(() => {
 }, 5000);
 
 console.log("Content script fully loaded and ready!");
-console.log("==================================================");
+
+// TEST BACKGROUND CONNECTION
+console.log("========================================");
+console.log("🏓 TESTING BACKGROUND CONNECTION...");
+console.log("========================================");
+chrome.runtime.sendMessage({ type: "ping" }, response => {
+    if (chrome.runtime.lastError) {
+        console.error("❌❌❌ BACKGROUND SCRIPT NOT RESPONDING! ❌❌❌");
+        console.error("Error:", chrome.runtime.lastError.message);
+        console.error("");
+        console.error("CRITICAL ISSUE DETECTED:");
+        console.error("The background script (background.js) is not loaded or not responding.");
+        console.error("");
+        console.error("TO FIX:");
+        console.error("1. Open chrome://extensions");
+        console.error("2. Find 'Manifest V3 AI Filter'");
+        console.error("3. Look for 'Inspect views: service worker' link");
+        console.error("4. If link is missing → background.js failed to load");
+        console.error("5. Click the link to see background console and check for errors");
+        console.error("6. Make sure you're using the CDN version of background.js");
+        console.error("");
+        showNotification("⚠️ Background script error! Extension won't work. Check console.", 10000);
+    } else if (response && response.status === "pong") {
+        console.log("✅✅✅ BACKGROUND SCRIPT CONNECTED! ✅✅✅");
+        console.log("Response:", response);
+        console.log("Extension is ready to analyze images!");
+    } else {
+        console.error("❌ Unexpected response from background:", response);
+    }
+});
+console.log("========================================");

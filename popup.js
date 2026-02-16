@@ -5,47 +5,11 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const status = document.getElementById("status");
     const btn = document.getElementById("manualScan");
-    const hfTokenInput = document.getElementById('hfToken');
-    const saveTokenBtn = document.getElementById('saveToken');
-    const clearTokenBtn = document.getElementById('clearToken');
-    const tokenStatus = document.getElementById('tokenStatus');
+  
 
     if (!status || !btn) {
         console.error("Popup elements missing.");
         return;
-    }
-
-    // Load stored token and show status
-    try {
-        chrome.storage.local.get(['HF_API_TOKEN'], result => {
-            const t = result?.HF_API_TOKEN || '';
-            if (hfTokenInput) hfTokenInput.value = t;
-            if (tokenStatus) tokenStatus.textContent = t ? 'Set' : 'Not set';
-        });
-    } catch (e) {
-        console.warn('Storage get failed', e);
-    }
-
-    // Save token handler
-    if (saveTokenBtn && hfTokenInput) {
-        saveTokenBtn.onclick = () => {
-            const token = hfTokenInput.value.trim();
-            chrome.storage.local.set({ HF_API_TOKEN: token }, () => {
-                console.log('Token saved');
-                if (tokenStatus) tokenStatus.textContent = token ? 'Set' : 'Not set';
-            });
-        };
-    }
-
-    // Clear token handler
-    if (clearTokenBtn) {
-        clearTokenBtn.onclick = () => {
-            chrome.storage.local.remove(['HF_API_TOKEN'], () => {
-                if (hfTokenInput) hfTokenInput.value = '';
-                if (tokenStatus) tokenStatus.textContent = 'Not set';
-                console.log('Token cleared');
-            });
-        };
     }
 
     // Show current tab info for debugging
