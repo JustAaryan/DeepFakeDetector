@@ -6,22 +6,26 @@
   "permissions": [
     "storage",
     "tabs",
-    "scripting",
-    "activeTab"
+    "scripting"
   ],
   "host_permissions": [
-    "<all_urls>",
-    "https://api-inference.huggingface.co/*",
-    "https://huggingface.co/*"
+    "<all_urls>"
   ],
   "background": {
-    "service_worker": "background.js"
+    "service_worker": "background.js",
+    "type": "module"
   },
   "content_scripts": [
     {
       "matches": ["<all_urls>"],
       "js": ["contentscript.js"],
       "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["models/*"],
+      "matches": ["<all_urls>"]
     }
   ],
   "action": {
