@@ -1,11 +1,13 @@
 const HF_MODEL = "prithivMLmods/Deep-Fake-Detector-v2-Model";
 const HF_API_URL = `https://router.huggingface.co/hf-inference/models/prithivMLmods/Deep-Fake-Detector-v2-Model`;
-
-// Get free token at: https://huggingface.co/settings/tokens
-// NOTE: Do NOT leave this as the string "null" — that sends `Authorization: Bearer null`.
-// For manual insertion leave empty string `""` to use public access (no header),
-// or set to a real token before loading the extension.
 const HF_API_TOKEN = ""; // Empty for public access
+
+// Deepfake detection thresholds (adjust for sensitivity).
+// A higher DEEPFAKE_THRESHOLD is more conservative (fewer false positives).
+// Range: 0.0 - 1.0 (typically 0.5 - 0.8)
+// Try: 0.60 for balanced, 0.70+ for very conservative, 0.50 for sensitive
+const DEEPFAKE_THRESHOLD = 0.50; // Lowered from 0.67 to reduce false positives
+const CONFIDENCE_MIN = 0.40;     // Minimum confidence to make a prediction; below this = uncertain
 
 // Helper: read token from chrome.storage.local (service worker can access this)
 function getStoredToken() {
@@ -111,7 +113,8 @@ async function analyzeImage(base64Image) {
 
         if (tokenToUse && tokenToUse !== "null" && tokenToUse.trim() !== "") {
             headers["Authorization"] = `Bearer ${tokenToUse}`;
-            console.log("Using HF token from storage/build for faster inference");
+            const tokenSource = storedToken ? "popup storage" : "build-time default";
+            console.log(`Using HF token from ${tokenSource} for faster inference (token starts with: ${tokenToUse.substring(0, 7)}...)`);
         } else {
             console.log("No valid HF API token available — using public inference (may be slower or rate-limited)");
         }
@@ -131,13 +134,27 @@ async function analyzeImage(base64Image) {
             const errorText = await response.text();
             console.error("API Error:", response.status, errorText);
             
-            // Handle model loading
+            // Handle 402 Payment Required (rate limit / quota exceeded)
+            if (response.status === 402) {
+                const errMsg = "HF API quota exceeded. Please add a valid token in the extension popup (https://huggingface.co/settings/tokens).";
+                console.error(errMsg);
+                throw new Error(errMsg);
+            }
+            
+            // Handle 401 Unauthorized (invalid token)
+            if (response.status === 401) {
+                const errMsg = "Invalid or expired HF token. Check token in extension popup.";
+                console.error(errMsg);
+                throw new Error(errMsg);
+            }
+            
+            // Handle model loading (503 Service Unavailable)
             if (response.status === 503) {
                 try {
                     const errorData = JSON.parse(errorText);
                     if (errorData.estimated_time) {
                         const waitTime = Math.min(errorData.estimated_time * 1000, 25000);
-                        console.log(`EfficientNetB4 model loading, estimated wait: ${(waitTime/1000).toFixed(1)}s`);
+                        console.log(`PrithvNetB4 model loading, estimated wait: ${(waitTime/1000).toFixed(1)}s`);
                         await new Promise(resolve => setTimeout(resolve, waitTime));
                         return analyzeImage(base64Image); // Retry
                     }
@@ -155,7 +172,7 @@ async function analyzeImage(base64Image) {
         const endTime = Date.now();
         const processingTime = ((endTime - startTime) / 1000).toFixed(2);
         
-        console.log("EfficientNetB4 Response:", data);
+        console.log("PrithivNetB4 Response:", data);
         console.log("Processing time:", processingTime, "seconds");
 
         // Parse EfficientNetB4 response
@@ -179,18 +196,23 @@ async function analyzeImage(base64Image) {
             
             if (fakeResult) {
                 deepfakeScore = fakeResult.score;
-                predictedLabel = "FAKE";
             }
             
             if (realResult) {
                 realScore = realResult.score;
-                if (realScore > deepfakeScore) {
-                    predictedLabel = "REAL";
-                }
             }
             
             // Confidence is the highest score
             confidence = Math.max(deepfakeScore, realScore);
+            
+            // Determine prediction based on which score is higher
+            if (realScore > deepfakeScore) {
+                predictedLabel = "REAL";
+            } else if (deepfakeScore > realScore) {
+                predictedLabel = "FAKE";
+            } else {
+                predictedLabel = "UNCERTAIN";
+            }
         }
 
         const deepfakePercent = (deepfakeScore * 100).toFixed(2);
@@ -200,11 +222,13 @@ async function analyzeImage(base64Image) {
         console.log("Analysis Results:");
         console.log(`Deepfake Score: ${deepfakePercent}%`);
         console.log(`Real Score: ${realPercent}%`);
-        console.log(`Prediction: ${predictedLabel}`);
-        console.log(`Confidence: ${confidencePercent}%`);
+        console.log(`Prediction: ${predictedLabel} (confidence: ${confidencePercent}%)`);
+        console.log(`Detection threshold: ${(DEEPFAKE_THRESHOLD * 100).toFixed(0)}%`);
 
-        // Threshold: Consider deepfake if score > 67%
-        const isDeepfake = deepfakeScore > 0.67;
+        // Determine if deepfake: only flag as deepfake if:
+        // 1. deepfakeScore > DEEPFAKE_THRESHOLD AND
+        // 2. deepfakeScore > realScore (not ambiguous)
+        const isDeepfake = deepfakeScore > DEEPFAKE_THRESHOLD && deepfakeScore > realScore;
 
         return {
             deepfake: isDeepfake,

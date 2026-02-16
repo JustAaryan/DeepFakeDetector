@@ -85,7 +85,7 @@ async function analyzeMediaElement(el) {
             console.log(`Processing Time: ${processingTime}s`);
 
             if (response.deepfake || response.nsfw) {
-                console.log("DEEPFAKE DETECTED!");
+                console.log("AI CONTENT DETECTED!");
                 stats.flagged++;
                 
                 el.style.filter = "blur(20px)";
@@ -97,7 +97,7 @@ async function analyzeMediaElement(el) {
                 const warning = document.createElement("div");
                 warning.innerHTML = `
                     <div style="font-size: 15px; font-weight: bold; margin-bottom: 6px;">
-                        🚨 DEEPFAKE DETECTED
+                        !!!AI Content Detected!!!
                     </div>
                     <div style="font-size: 11px; line-height: 1.5;">
                         <strong>Deepfake:</strong> ${deepfakePercent}%<br>
