@@ -6,7 +6,9 @@
     "permissions": [
         "storage",
         "tabs",
-        "scripting"
+        "scripting",
+        "activeTab",
+        "contextMenus"
     ],
     "host_permissions": [
         "<all_urls>"

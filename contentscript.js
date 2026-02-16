@@ -25,7 +25,7 @@ async function analyzeMediaElement(el) {
     stats.analyzed++;
     
     try {
-        console.log("🔍 Analyzing element:", el.tagName, (el.src || el.currentSrc || "").substring(0, 80));
+        console.log("Analyzing element:", el.tagName, (el.src || el.currentSrc || "").substring(0, 80));
         
         // Check if extension context is still valid
         if (!chrome.runtime?.id) {
