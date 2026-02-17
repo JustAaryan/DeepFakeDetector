@@ -37,7 +37,7 @@ async function analyzeMediaElement(el) {
         
         const dataUrl = await elementToBase64(el);
         
-        console.log("→ Sending to background script...");
+        console.log("Sending to background script...");
         
         // Add timeout for response
         const RESPONSE_TIMEOUT = 10000; // 10 seconds
@@ -69,7 +69,7 @@ async function analyzeMediaElement(el) {
             )
         ]);
 
-        console.log("← Analysis result received:", response);
+        console.log("Analysis result received:", response);
         stats.successful++;
 
         // Check for errors in response
@@ -110,7 +110,7 @@ async function analyzeMediaElement(el) {
             const warning = document.createElement("div");
             warning.innerHTML = `
                 <div style="font-size: 15px; font-weight: bold; margin-bottom: 6px;">
-                    ⚠️ AI Content Detected!
+                    AI Content Detected!
                 </div>
                 <div style="font-size: 11px; line-height: 1.5;">
                     <strong>Deepfake:</strong> ${deepfakePercent}%<br>
@@ -147,9 +147,9 @@ async function analyzeMediaElement(el) {
                 el.parentElement.insertBefore(warning, el);
             }
             
-            console.log("✓ Element flagged successfully");
+            console.log("Element flagged successfully");
         } else {
-            console.log(`✓ VERIFIED REAL IMAGE`);
+            console.log(`VERIFIED REAL IMAGE`);
             console.log(`  Deepfake: ${deepfakePercent}% | Realism: ${realPercent}% | ${processingTime}s`);
         }
         
@@ -170,7 +170,7 @@ async function analyzeMediaElement(el) {
                 showNotification("Background script not responding! Check extension.", 8000);
             }
         } else {
-            console.error("✗ Failed to analyze element:", e);
+            console.error("Failed to analyze element:", e);
             stats.failed++;
         }
     }
@@ -217,14 +217,14 @@ function elementToBase64(el) {
                 const dataUrl = canvas.toDataURL("image/jpeg", 0.8);
                 const base64Only = dataUrl.split(',')[1];
                 
-                console.log("  ✓ Base64 conversion successful, length:", base64Only.length, "chars");
+                console.log("Base64 conversion successful, length:", base64Only.length, "chars");
                 resolve(base64Only);
             } catch (securityError) {
-                console.warn("  CORS blocked - cannot access image data:", el.src);
+                console.warn("CORS blocked - cannot access image data:", el.src);
                 reject(new Error("CORS_BLOCKED: " + securityError.message));
             }
         } catch (e) {
-            console.error("  ✗ Canvas error:", e);
+            console.error("Canvas error:", e);
             reject(e);
         }
     });
@@ -238,25 +238,40 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg.type === "manual_scan") {
         console.log("Manual scan triggered from popup!");
         
-        // Show on-page notification
-        showNotification("Scanning images for deepfakes...");
+        // Check if extension is enabled
+        chrome.storage.local.get(['extension_enabled'], (result) => {
+            const isEnabled = result.extension_enabled !== false;
+            
+            if (!isEnabled) {
+                console.warn("Extension is disabled, skipping scan");
+                showNotification("Extension is disabled", 3000);
+                sendResponse({ 
+                    status: "extension_disabled", 
+                    message: "Extension is currently disabled" 
+                });
+                return;
+            }
         
-        // Respond immediately
-        sendResponse({ 
-            status: "scan_started", 
-            timestamp: Date.now(),
-            message: "Content script is working!" 
-        });
-        
-        // Start the scan
-        setTimeout(() => {
-            watchMedia();
-            // Update notification after scan starts
+            // Show on-page notification
+            showNotification("Scanning images for deepfakes...");
+            
+            // Respond immediately
+            sendResponse({ 
+                status: "scan_started", 
+                timestamp: Date.now(),
+                message: "Content script is working!" 
+            });
+            
+            // Start the scan
             setTimeout(() => {
-                const message = `Analyzing ${stats.analyzed} images. Check console (F12) for details.`;
-                showNotification(message, 3000);
-            }, 2000);
-        }, 100);
+                watchMedia();
+                // Update notification after scan starts
+                setTimeout(() => {
+                    const message = `Analyzing ${stats.analyzed} images. Check console (F12) for details.`;
+                    showNotification(message, 3000);
+                }, 2000);
+            }, 100);
+        });
     }
 
     return true; // Keep channel open
@@ -386,33 +401,3 @@ setInterval(() => {
 
 console.log("Content script fully loaded and ready!");
 
-// TEST BACKGROUND CONNECTION
-console.log("========================================");
-console.log("🏓 TESTING BACKGROUND CONNECTION...");
-console.log("========================================");
-chrome.runtime.sendMessage({ type: "ping" }, response => {
-    if (chrome.runtime.lastError) {
-        console.error("❌❌❌ BACKGROUND SCRIPT NOT RESPONDING! ❌❌❌");
-        console.error("Error:", chrome.runtime.lastError.message);
-        console.error("");
-        console.error("CRITICAL ISSUE DETECTED:");
-        console.error("The background script (background.js) is not loaded or not responding.");
-        console.error("");
-        console.error("TO FIX:");
-        console.error("1. Open chrome://extensions");
-        console.error("2. Find 'Manifest V3 AI Filter'");
-        console.error("3. Look for 'Inspect views: service worker' link");
-        console.error("4. If link is missing → background.js failed to load");
-        console.error("5. Click the link to see background console and check for errors");
-        console.error("6. Make sure you're using the CDN version of background.js");
-        console.error("");
-        showNotification("⚠️ Background script error! Extension won't work. Check console.", 10000);
-    } else if (response && response.status === "pong") {
-        console.log("✅✅✅ BACKGROUND SCRIPT CONNECTED! ✅✅✅");
-        console.log("Response:", response);
-        console.log("Extension is ready to analyze images!");
-    } else {
-        console.error("❌ Unexpected response from background:", response);
-    }
-});
-console.log("========================================");

@@ -1,25 +1,109 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <title>AI Detector Popup</title>
-    <link rel="stylesheet" href="popup.css">
+  <meta charset="UTF-8">
+  <title>AI Detector Popup</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Rajdhani:wght@300;400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="popup.css">
 </head>
 <body>
-    <h2>AI Deepfake Detector</h2>
-    <p>Status: <span id="status">Loaded</span></p>
-    
-        <label for="hfToken">HuggingFace Token</label>
-        <input id="hfToken" type="password" placeholder="Paste HF token here" />
-        <div class="token-actions">
-            <button id="saveToken">Save</button>
-            <button id="clearToken">Clear</button>
+<div class="popup">
+  <!-- Corner brackets -->
+  <div class="corner tl"></div>
+  <div class="corner tr"></div>
+  <div class="corner bl"></div>
+  <div class="corner br"></div>
+
+  <div class="popup-inner">
+    <!-- Header -->
+    <div class="header">
+      <div class="header-icon">
+        <div class="hex">
+          <svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M12 1v3M12 20v3M4.22 4.22l2.12 2.12M17.66 17.66l2.12 2.12M1 12h3M20 12h3M4.22 19.78l2.12-2.12M17.66 6.34l2.12-2.12"/>
+          </svg>
         </div>
-        <small id="tokenStatus">Not set</small>
+      </div>
+      <h1 class="title">AI Deepfake Detector</h1>
+      <div class="subtitle">Neural Analysis Engine</div>
     </div>
 
-    <button id="manualScan">Scan Page</button>
+    <!-- Status -->
+    <div class="status-bar">
+      <div class="status-dot"></div>
+      <span class="status-label">Status</span>
+      <span class="status-value" id="status">LOADED</span>
+    </div>
 
-    <script src="popup.js"></script>
+    <!-- Token Section -->
+    <div class="token-section">
+      <div class="section-label">HuggingFace Token</div>
+
+      <div class="input-wrapper">
+        <input id="hfToken" type="password" placeholder="Paste HF token here…" />
+        <span class="input-icon">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+          </svg>
+        </span>
+      </div>
+
+      <div class="token-actions">
+        <button class="btn btn-save" id="saveToken">
+          <span>✓ Save</span>
+        </button>
+        <button class="btn btn-clear" id="clearToken">
+          <span>✕ Clear</span>
+        </button>
+      </div>
+      <small class="token-status" id="tokenStatus">// NOT SET</small>
+    </div>
+
+    <div class="divider"></div>
+
+    <!-- Scan Button -->
+    <button class="btn btn-scan" id="manualScan">
+      <span class="scan-icon">◈</span> SCAN PAGE
+    </button>
+
+    <!-- Toggle Extension Button -->
+    <button class="btn btn-toggle" id="toggleExtension">
+      <span class="toggle-icon">⊗</span> DISABLE EXTENSION
+    </button>
+
+    <!-- Settings -->
+    <div class="settings-section">
+      <div class="section-label">Thresholds</div>
+
+      <div class="slider-row">
+        <div class="slider-label">
+          <span>Confidence</span>
+          <span class="slider-value" id="confidenceValue">0.40</span>
+        </div>
+        <input id="confidenceSlider" type="range" min="0.1" max="1.0" step="0.05" value="0.40" />
+      </div>
+
+      <div class="slider-row deepfake-row">
+        <div class="slider-label">
+          <span>Deepfake</span>
+          <span class="slider-value" id="deepfakeValue">0.50</span>
+        </div>
+        <input id="deepfakeSlider" type="range" min="0.1" max="1.0" step="0.05" value="0.50" />
+      </div>
+    </div>
+
+    <!-- Footer -->
+    <div class="footer">
+      <span class="footer-brand">NEURAL SCAN v2.0</span>
+      <div class="footer-dots">
+        <span></span><span></span><span></span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="popup.js"></script>
 </body>
 </html>

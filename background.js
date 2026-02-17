@@ -1,13 +1,37 @@
 console.log("backgroundscript is loading...");
 console.log("Time:", new Date().toISOString());
 
-
-const DEEPFAKE_THRESHOLD = 0.50;
-const CONFIDENCE_MIN = 0.40;
+// Default values - will be overridden by storage
+let DEEPFAKE_THRESHOLD = 0.50;
+let CONFIDENCE_MIN = 0.40;
 
 let classifier = null;
 let modelLoadPromise = null;
 let transformersReady = false;
+
+// Load thresholds from Chrome storage on startup
+chrome.storage.local.get(["confidence_min", "deepfake_threshold"], (result) => {
+    CONFIDENCE_MIN = result.confidence_min ?? 0.40;
+    DEEPFAKE_THRESHOLD = result.deepfake_threshold ?? 0.50;
+    console.log("Loaded thresholds from storage:", {
+        CONFIDENCE_MIN,
+        DEEPFAKE_THRESHOLD
+    });
+});
+
+// Listen for storage changes and update thresholds in real-time
+chrome.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName === "local") {
+        if (changes.confidence_min) {
+            CONFIDENCE_MIN = changes.confidence_min.newValue;
+            console.log("Updated CONFIDENCE_MIN:", CONFIDENCE_MIN);
+        }
+        if (changes.deepfake_threshold) {
+            DEEPFAKE_THRESHOLD = changes.deepfake_threshold.newValue;
+            console.log("Updated DEEPFAKE_THRESHOLD:", DEEPFAKE_THRESHOLD);
+        }
+    }
+});
 
 // Try to load Transformers from global scope (if bundled locally)
 // For now, we use a fallback analyzer
@@ -186,8 +210,23 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg?.type === "analyze_frame") {
         console.log("Analysis request received");
 
-        try {
-            const rawImage = msg.image;
+        // Check if extension is enabled
+        chrome.storage.local.get(['extension_enabled'], (result) => {
+            const isEnabled = result.extension_enabled !== false;
+            
+            if (!isEnabled) {
+                console.warn("Extension is disabled, skipping analysis");
+                sendResponse({ 
+                    deepfake: false, 
+                    nsfw: false, 
+                    error: 'extension_disabled',
+                    scores: { deepfake: 0, real: 0, confidence: 0 }
+                });
+                return;
+            }
+
+            try {
+                const rawImage = msg.image;
             
             let base64 = rawImage || '';
             if (typeof base64 !== 'string') {
@@ -261,6 +300,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                 scores: { deepfake: 0, real: 0, confidence: 0 }
             });
         }
+            }); // Close chrome.storage.local.get callback
 
         return true;
     }
