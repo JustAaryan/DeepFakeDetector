@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>AI Detector Popup</title>
+    <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+    <h2>AI Deepfake Detector</h2>
+    <p>Status: <span id="status">Loaded</span></p>
+    
+        <label for="hfToken">HuggingFace Token</label>
+        <input id="hfToken" type="password" placeholder="Paste HF token here" />
+        <div class="token-actions">
+            <button id="saveToken">Save</button>
+            <button id="clearToken">Clear</button>
+        </div>
+        <small id="tokenStatus">Not set</small>
+    </div>
+
+    <button id="manualScan">Scan Page</button>
+
+    <script src="popup.js"></script>
+</body>
+</html>
