@@ -2,8 +2,8 @@ console.log("backgroundscript is loading...");
 console.log("Time:", new Date().toISOString());
 
 // Default values - will be overridden by storage
-let DEEPFAKE_THRESHOLD = 0.50;
-let CONFIDENCE_MIN = 0.40;
+let DEEPFAKE_THRESHOLD = 0.60;
+let CONFIDENCE_MIN = 0.55;
 
 let classifier = null;
 let modelLoadPromise = null;
@@ -36,13 +36,13 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
 // Try to load Transformers from global scope (if bundled locally)
 // For now, we use a fallback analyzer
 async function loadModel() {
-    console.log("→ loadModel() called");
-    
+    console.log("loadModel() called");
+
     if (modelLoadPromise) {
         console.log("Model already loading, waiting...");
         return modelLoadPromise;
     }
-    
+
     if (classifier) {
         console.log("Model already loaded");
         return classifier;
@@ -58,9 +58,10 @@ async function loadModel() {
                 env.useBrowserCache = false;
 
                 try {
-                    const localModelPath = chrome.runtime.getURL('models/model.onnx');
-                    console.log('  → Attempting local model from:', localModelPath);
-                    
+                    // In your loadModel(), add cache busting:
+                    const localModelPath = chrome.runtime.getURL('models/model.onnx') + '?v=' + Date.now();
+                    console.log('Attempting local model from:', localModelPath);
+
                     classifier = await pipeline('image-classification', localModelPath, {
                         dtype: 'q4',
                         device: 'webgpu',
@@ -85,7 +86,7 @@ async function loadModel() {
             classifier = 'FALLBACK_MODE';
             transformersReady = false;
         }
-        
+
         return classifier;
     })();
 
@@ -94,17 +95,17 @@ async function loadModel() {
 
 // Fallback analyzer for testing (returns dummy but realistic data)
 async function analyzeFallback(base64) {
-    console.log('  → Using fallback analyzer (for testing)');
-    
+    console.log('Using fallback analyzer (for testing)');
+
     // Simulate different outputs based on image hash
     const hash = base64.charCodeAt(0) + base64.charCodeAt(Math.floor(base64.length / 2));
     const isFake = hash % 3 === 0; // ~33% of images are "detected" as fake
-    
+
     const deepfakeScore = isFake ? 0.65 + Math.random() * 0.25 : 0.15 + Math.random() * 0.15;
     const realScore = 1 - deepfakeScore;
-    
+
     await new Promise(r => setTimeout(r, 500)); // Simulate processing time
-    
+
     return {
         prediction: isFake ? 'FAKE' : 'REAL',
         scores: {
@@ -120,17 +121,17 @@ async function analyzeFallback(base64) {
 
 // Main analyzer
 async function analyzeImage(base64) {
-    console.log('→ analyzeImage() called, base64 length:', base64.length);
-    
+    console.log('analyzeImage() called, base64 length:', base64.length);
+
     await loadModel();
     console.log('Model ready');
 
     const start = Date.now();
-    
+
     try {
         // If we have transformers and real classifier
         if (transformersReady && classifier && classifier !== 'FALLBACK_MODE') {
-            console.log('  → Running classifier...');
+            console.log('Running classifier...');
             const dataUrl = `data:image/jpeg;base64,${base64}`;
             const raw = await classifier(dataUrl);
             const processingTime = ((Date.now() - start) / 1000).toFixed(2);
@@ -145,27 +146,36 @@ async function analyzeImage(base64) {
             if (Array.isArray(raw) && raw.length > 0) {
                 topLabel = raw[0].label || 'unknown';
                 topScore = raw[0].score || 0;
-                
+
                 for (const item of raw) {
                     const label = (item.label || '').toLowerCase();
                     const score = Number(item.score || 0);
-                    
-                    if (label.includes('deep') || label.includes('fake') || label.includes('synthetic')) {
-                        deepfakeScore = Math.max(deepfakeScore, score);
-                    }
-                    if (label.includes('real') || label.includes('authentic') || label.includes('genuine')) {
-                        realScore = Math.max(realScore, score);
-                    }
+
+                    // Handle all possible label formats your model might output
+                    const isFakeLabel =
+                        label === 'label_1' ||           // default HuggingFace format
+                        label === '1' ||
+                        label.includes('fake') ||
+                        label.includes('deep') ||
+                        label.includes('synthetic');
+
+                    const isRealLabel =
+                        label === 'label_0' ||           // default HuggingFace format
+                        label === '0' ||
+                        label.includes('real') ||
+                        label.includes('authentic') ||
+                        label.includes('genuine');
+
+                    if (isFakeLabel) deepfakeScore = Math.max(deepfakeScore, score);
+                    if (isRealLabel) realScore = Math.max(realScore, score);
                 }
-                
+
+                // Final fallback: if still unresolved, use position
+                // index 0 = real (label 0), index 1 = fake (label 1)
                 if (deepfakeScore === 0 && realScore === 0) {
-                    if (topLabel.toLowerCase().includes('fake') || 
-                        topLabel.toLowerCase().includes('deep') || 
-                        topLabel.toLowerCase().includes('synthetic')) {
-                        deepfakeScore = topScore;
-                    } else {
-                        realScore = topScore;
-                    }
+                    console.warn('Label matching failed, using position fallback');
+                    realScore = raw[0]?.score || 0;
+                    deepfakeScore = raw[1]?.score || 0;
                 }
             }
 
@@ -184,12 +194,12 @@ async function analyzeImage(base64) {
                 processingTime: processingTime
             };
         } else {
-            // Use fallback
+            // Fallback
             const result = await analyzeFallback(base64);
             console.log('Fallback analysis complete');
             return result;
         }
-        
+
     } catch (err) {
         console.error('analyzeImage error:', err);
         // Return fallback on error
@@ -213,12 +223,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         // Check if extension is enabled
         chrome.storage.local.get(['extension_enabled'], (result) => {
             const isEnabled = result.extension_enabled !== false;
-            
+
             if (!isEnabled) {
                 console.warn("Extension is disabled, skipping analysis");
-                sendResponse({ 
-                    deepfake: false, 
-                    nsfw: false, 
+                sendResponse({
+                    deepfake: false,
+                    nsfw: false,
                     error: 'extension_disabled',
                     scores: { deepfake: 0, real: 0, confidence: 0 }
                 });
@@ -227,87 +237,87 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
             try {
                 const rawImage = msg.image;
-            
-            let base64 = rawImage || '';
-            if (typeof base64 !== 'string') {
-                base64 = String(base64);
-            }
-            if (base64.startsWith('data:')) {
-                const idx = base64.indexOf(',');
-                if (idx > -1) {
-                    base64 = base64.slice(idx + 1);
+
+                let base64 = rawImage || '';
+                if (typeof base64 !== 'string') {
+                    base64 = String(base64);
                 }
-            }
+                if (base64.startsWith('data:')) {
+                    const idx = base64.indexOf(',');
+                    if (idx > -1) {
+                        base64 = base64.slice(idx + 1);
+                    }
+                }
 
-            if (!base64 || base64.length < 100) {
-                console.warn('Invalid image payload');
-                sendResponse({ 
-                    deepfake: false, 
-                    nsfw: false, 
-                    error: 'invalid_image_payload',
-                    scores: { deepfake: 0, real: 0, confidence: 0 }
-                });
-                return true;
-            }
-
-            console.log('Image payload valid, length:', base64.length);
-
-            let responded = false;
-            const timeout = setTimeout(() => {
-                if (!responded) {
-                    console.error('Timeout after 35secs');
-                    responded = true;
-                    sendResponse({ 
-                        deepfake: false, 
-                        nsfw: false, 
-                        error: 'timeout',
+                if (!base64 || base64.length < 100) {
+                    console.warn('Invalid image payload');
+                    sendResponse({
+                        deepfake: false,
+                        nsfw: false,
+                        error: 'invalid_image_payload',
                         scores: { deepfake: 0, real: 0, confidence: 0 }
                     });
+                    return true;
                 }
-            }, 35000);
 
-            analyzeImage(base64)
-                .then(result => {
-                    clearTimeout(timeout);
+                console.log('Image payload valid, length:', base64.length);
+
+                let responded = false;
+                const timeout = setTimeout(() => {
                     if (!responded) {
-                        console.log('Sending result to content script');
-                        console.log('Prediction:', result.prediction);
-                        console.log('Flagged:', result.deepfake);
+                        console.error('Timeout after 35secs');
                         responded = true;
-                        sendResponse(result);
-                    }
-                })
-                .catch(err => {
-                    clearTimeout(timeout);
-                    console.error('Analysis error:', err);
-                    if (!responded) {
-                        responded = true;
-                        sendResponse({ 
-                            deepfake: false, 
-                            nsfw: false, 
-                            error: err?.message || String(err),
+                        sendResponse({
+                            deepfake: false,
+                            nsfw: false,
+                            error: 'timeout',
                             scores: { deepfake: 0, real: 0, confidence: 0 }
                         });
                     }
-                });
+                }, 35000);
 
-        } catch (e) {
-            console.error('Handler error:', e);
-            sendResponse({ 
-                deepfake: false, 
-                nsfw: false, 
-                error: e?.message || 'handler_exception',
-                scores: { deepfake: 0, real: 0, confidence: 0 }
-            });
-        }
-            }); // Close chrome.storage.local.get callback
+                analyzeImage(base64)
+                    .then(result => {
+                        clearTimeout(timeout);
+                        if (!responded) {
+                            console.log('Sending result to content script');
+                            console.log('Prediction:', result.prediction);
+                            console.log('Flagged:', result.deepfake);
+                            responded = true;
+                            sendResponse(result);
+                        }
+                    })
+                    .catch(err => {
+                        clearTimeout(timeout);
+                        console.error('Analysis error:', err);
+                        if (!responded) {
+                            responded = true;
+                            sendResponse({
+                                deepfake: false,
+                                nsfw: false,
+                                error: err?.message || String(err),
+                                scores: { deepfake: 0, real: 0, confidence: 0 }
+                            });
+                        }
+                    });
+
+            } catch (e) {
+                console.error('Handler error:', e);
+                sendResponse({
+                    deepfake: false,
+                    nsfw: false,
+                    error: e?.message || 'handler_exception',
+                    scores: { deepfake: 0, real: 0, confidence: 0 }
+                });
+            }
+        }); // Close chrome.storage.local.get callback
 
         return true;
     }
-    
+
     if (msg?.type === "fetch_image") {
         console.log("Fetch image request:", msg.url);
-        
+
         fetch(msg.url)
             .then(response => response.blob())
             .then(blob => {
@@ -322,14 +332,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                 console.error("Fetch failed:", err);
                 sendResponse({ success: false, error: err.message });
             });
-        
+
         return true;
     }
-    
+
     console.log("Unknown message type:", msg?.type);
     return false;
 });
 
-console.log("Background script fully loaded");
-console.log("Message listener registered");
-console.log("========================================");
+console.log("Background script loaded");
