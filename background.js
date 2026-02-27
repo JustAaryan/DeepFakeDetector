@@ -59,7 +59,7 @@ async function loadModel() {
 
                 try {
                     // In your loadModel(), add cache busting:
-                    const localModelPath = chrome.runtime.getURL('models/model.onnx') + '?v=' + Date.now();
+                    const localModelPath = chrome.runtime.getURL('models/largemodel.onnx') + '?v=' + Date.now();
                     console.log('Attempting local model from:', localModelPath);
 
                     classifier = await pipeline('image-classification', localModelPath, {
